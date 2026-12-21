@@ -1,10 +1,12 @@
-import contextlib
+import http.client
 import os
 import pathlib
 import posixpath
 import shutil
+import socket
 import time
 import typing as T
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -15,6 +17,33 @@ if T.TYPE_CHECKING:
 
 
 USER_AGENT = f"hatch-robotpy/{__version__}"
+DOWNLOAD_TIMEOUT = 30
+DOWNLOAD_RETRIES = 3
+RETRYABLE_HTTP_ERRORS = (408, 429, 500, 502, 503, 504)
+
+
+def _download(url: str, destination: pathlib.Path) -> None:
+    for attempt in range(DOWNLOAD_RETRIES + 1):
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT) as ufp:
+                with destination.open("wb") as fp:
+                    shutil.copyfileobj(ufp, fp)
+            return
+        except urllib.error.HTTPError as exc:
+            if attempt == DOWNLOAD_RETRIES or exc.code not in RETRYABLE_HTTP_ERRORS:
+                raise
+            exc.close()
+        except (
+            urllib.error.URLError,
+            ConnectionError,
+            TimeoutError,
+            socket.timeout,
+            http.client.IncompleteRead,
+        ):
+            if attempt == DOWNLOAD_RETRIES:
+                raise
+        time.sleep(2**attempt)
 
 
 def download_file(url: str, cache: pathlib.Path) -> T.Tuple[pathlib.Path, bool]:
@@ -28,16 +57,12 @@ def download_file(url: str, cache: pathlib.Path) -> T.Tuple[pathlib.Path, bool]:
 
     if not present:
         tmp_cached_fname = cached_fname.with_suffix(".tmp")
-        with open(tmp_cached_fname, "wb") as fp:
-            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with contextlib.closing(urllib.request.urlopen(request)) as ufp:
-                while True:
-                    block = ufp.read(1024 * 8)
-                    if not block:
-                        break
-                    fp.write(block)
-
-        os.replace(tmp_cached_fname, cached_fname)
+        try:
+            _download(url, tmp_cached_fname)
+            os.replace(tmp_cached_fname, cached_fname)
+        except Exception:
+            tmp_cached_fname.unlink(missing_ok=True)
+            raise
 
     return cached_fname, present
 
