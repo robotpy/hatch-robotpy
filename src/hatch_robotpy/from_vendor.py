@@ -7,7 +7,6 @@ hatch-nativelib as well.
 
 """
 
-
 import argparse
 import dataclasses
 import json
@@ -25,7 +24,6 @@ import tomli_w
 from .download import download_file, extract_zip
 from .maven import _get_artifact_url
 from .platforms import get_platform
-
 
 validation_re = re.compile(r"[A-Za-z0-9\._-]+")
 
